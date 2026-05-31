@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import '../models/asset_type.dart';
+import '../models/closed_trade.dart';
 import '../models/position.dart';
 import '../models/stock_signal.dart';
 import 'settings_service.dart';
@@ -17,10 +18,13 @@ class ApiClient {
   Future<List<StockSignal>> analyze({
     List<WatchlistItem> items = const [],
     List<Position> positions = const [],
+    List<ClosedTrade> recentTradesPerSymbol = const [],
+    Map<String, dynamic>? overallStats,
   }) async {
     if (items.isEmpty && positions.isEmpty) return const [];
     final baseUrl = await _settings.backendUrl();
     final appToken = await _settings.appToken();
+    final model = await _settings.claudeModel();
     final uri = Uri.parse('$baseUrl/analyze');
 
     final resp = await http
@@ -35,6 +39,11 @@ class ApiClient {
                 .map((i) => {'symbol': i.symbol, 'type': i.type.name})
                 .toList(),
             'positions': positions.map((p) => p.toApiPayload()).toList(),
+            'tradeHistory': recentTradesPerSymbol
+                .map((t) => t.toApiPayload())
+                .toList(),
+            'tradingStats': overallStats,
+            'model': model.apiId,
           }),
         )
         .timeout(const Duration(seconds: 90));

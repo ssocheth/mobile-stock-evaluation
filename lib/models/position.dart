@@ -3,6 +3,8 @@
 // All math here is plain Dart so it works the same on Android and iOS.
 
 import 'asset_type.dart';
+import 'trade_mode.dart';
+import 'transaction_source.dart';
 
 enum TxnSide { buy, sell }
 
@@ -13,6 +15,8 @@ class Transaction {
   final double shares;
   final double price;
   final DateTime at;
+  final TradeMode mode;
+  final TransactionSource source;
   final String? note;
 
   const Transaction({
@@ -22,6 +26,8 @@ class Transaction {
     required this.shares,
     required this.price,
     required this.at,
+    this.mode = TradeMode.paper,
+    this.source = TransactionSource.manual,
     this.note,
   });
 
@@ -34,6 +40,8 @@ class Transaction {
         'shares': shares,
         'price': price,
         'at': at.toIso8601String(),
+        'mode': mode.name,
+        'source': source.name,
         'note': note,
       };
 
@@ -44,6 +52,10 @@ class Transaction {
         shares: (j['shares'] as num?)?.toDouble() ?? 0,
         price: (j['price'] as num?)?.toDouble() ?? 0,
         at: DateTime.tryParse(j['at']?.toString() ?? '') ?? DateTime.now(),
+        mode: j['mode'] == null
+            ? TradeMode.real // legacy data: assume it was tracked as real
+            : TradeMode.fromString(j['mode']?.toString()),
+        source: TransactionSource.fromString(j['source']?.toString()),
         note: j['note']?.toString(),
       );
 }
@@ -53,6 +65,7 @@ class Transaction {
 class Position {
   final String symbol;
   final AssetType assetType;
+  final TradeMode mode;
   final double shares;
   final double avgBuyPrice;
   final DateTime openedAt;
@@ -67,6 +80,7 @@ class Position {
     required this.avgBuyPrice,
     required this.openedAt,
     required this.updatedAt,
+    this.mode = TradeMode.paper,
     this.realizedPnl = 0,
     this.note,
   });
@@ -84,6 +98,7 @@ class Position {
 
   Position copyWith({
     AssetType? assetType,
+    TradeMode? mode,
     double? shares,
     double? avgBuyPrice,
     DateTime? updatedAt,
@@ -93,6 +108,7 @@ class Position {
       Position(
         symbol: symbol,
         assetType: assetType ?? this.assetType,
+        mode: mode ?? this.mode,
         shares: shares ?? this.shares,
         avgBuyPrice: avgBuyPrice ?? this.avgBuyPrice,
         openedAt: openedAt,
@@ -104,6 +120,7 @@ class Position {
   Map<String, dynamic> toJson() => {
         'symbol': symbol,
         'assetType': assetType.name,
+        'mode': mode.name,
         'shares': shares,
         'avgBuyPrice': avgBuyPrice,
         'openedAt': openedAt.toIso8601String(),
@@ -120,6 +137,9 @@ class Position {
       assetType: typeRaw != null
           ? AssetType.fromString(typeRaw)
           : AssetType.guessFromTicker(symbol),
+      mode: j['mode'] == null
+          ? TradeMode.real // legacy data: assume already-real
+          : TradeMode.fromString(j['mode']?.toString()),
       shares: (j['shares'] as num?)?.toDouble() ?? 0,
       avgBuyPrice: (j['avgBuyPrice'] as num?)?.toDouble() ?? 0,
       openedAt:
@@ -136,6 +156,7 @@ class Position {
   Map<String, dynamic> toApiPayload() => {
         'symbol': symbol,
         'assetType': assetType.name,
+        'mode': mode.name,
         'shares': shares,
         'avgBuyPrice': avgBuyPrice,
         'openedAt': openedAt.toIso8601String(),

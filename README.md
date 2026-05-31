@@ -140,6 +140,70 @@ Both `workmanager` and `flutter_local_notifications` already support iOS; you'll
 - `/analyze` accepts a max of 10 symbols per call.
 - Default model is `claude-sonnet-4-6`. Swap to `claude-haiku-4-5-20251001` in `.env` for ~10x cheaper, faster runs at some quality cost.
 
+## Importing your trade history from a broker
+
+Portfolio → top-right ⬇ button → **Import broker history**. The app auto-detects Robinhood's CSV format and falls back to a flexible generic parser for everything else.
+
+**Robinhood (most common — covered by CSV import):**
+- In the Robinhood app: Account → Menu → Reports and statements → Reports → Generate report → Account activity → choose your date range.
+- Robinhood emails you the CSV. Save it to your phone (Files app), then pick it from the Import screen.
+- The parser auto-detects buys, sells, dividends, and corporate actions. Only real Buy/Sell rows are imported; dividends, transfers, and reorganizations are listed in the "Skipped rows" expander so you can verify nothing important was missed.
+
+**Other brokers (Schwab, Fidelity, Webull, etc.):**
+- Most allow CSV export of trade history. The generic parser recognizes any CSV with `symbol`, `side` (or `action` / `trans code`), `quantity` (or `shares`), `price`, and `date` columns.
+
+**Why CSV and not a "connect my account" button?**
+- **Robinhood**: killed public API access in 2021. Reverse-engineered libraries exist but break regularly and violate ToS, so I won't ship that.
+- **Fidelity, Vanguard, E*Trade, Webull**: no public API for personal accounts.
+- **Schwab**: has an API but requires manual developer approval, takes weeks.
+
+If you switch to **Alpaca** or **Coinbase Advanced Trade** later, both have clean public APIs and I can add native sync — just tell me.
+
+The import flow:
+1. Pick the CSV file (or paste contents into the textbox).
+2. See a preview of the parsed trades with date, symbol, side, shares, price.
+3. Choose Real or Paper for the imported trades.
+4. Tap "Import N trades". Each buy/sell is recorded in chronological order so the running average cost and closed-trade archive stay accurate. The summary tells you how many round-trip trades closed during the import.
+
+Imported symbols are also added to the watchlist automatically, so the next refresh starts analyzing them.
+
+## Paper trading + performance tracking
+
+Every position you log is tagged **Paper** or **Real**. Default is Paper so you can drive the strategy without risking money first. Switch to Real once you trust the signals.
+
+**Portfolio tab** has a Paper / Real / All filter at the top. The summary card recomputes for the visible subset so the Paper total stays distinct from the Real total. Each position card carries a PAPER / REAL chip next to the ticker.
+
+**Performance tab** (new, fourth bottom-nav tab) shows your complete trading record:
+
+- **Headline P/L** — total realized $ and color-coded
+- **Stat grid**: trades, win rate, wins/losses, average win, average loss, profit factor (total wins / total losses — over 1.5 is good), average holding days, best trade, worst trade
+- **By symbol** breakdown ranked by realized P/L, with per-symbol win rate
+- **Closed trades list** — every round trip with buy date → sell date, avg buy → avg sell, holding days, dollar P/L, percent return, PAPER/REAL chip
+
+A "closed trade" is logged automatically whenever a position's shares drop to zero. The buy date is the original opening; the close date is the final sell. Partial sells along the way accumulate into the position's `realizedPnl`, which becomes the trade's final P/L.
+
+**Claude learns from your record.** Every `/analyze` call sends the most recent 5 closed trades on that symbol plus your overall stats (win rate, avg win/loss, holding period). The system prompt tells Claude to use the history as soft context — *if you sold profitably and the same setup is forming again, mention it; if you've been repeatedly stopped out in the same direction, lean toward HOLD* — without overfitting to a small sample. Token overhead is small because per-symbol history is capped at 5 trades.
+
+## AI model picker
+
+Settings → AI model & estimated cost lets you switch between Claude models at any time. Each card shows a live monthly bill estimate that updates as you change your schedule, watchlist size, and chosen model:
+
+- **Haiku 4.5** — cheapest, fast. Good for everyday signals.
+- **Sonnet 4.6** — balanced. Best price/quality, recommended for most users.
+- **Opus 4.6** — deepest reasoning, slowest, priciest. Usually overkill for hourly signals.
+
+Picking a model in the app stores the choice locally and sends it in the `model` field of each `/analyze` request. The backend validates the id against an allowlist and falls back to `ANTHROPIC_MODEL` from `.env` if unset.
+
+Monthly bill ranges with the default smart schedule (~225 refreshes/month):
+
+| Watchlist | Haiku 4.5 | Sonnet 4.6 | Opus 4.6 |
+|---|---|---|---|
+| 3 symbols | ~$5/mo | ~$16/mo | ~$81/mo |
+| 5 symbols | **~$9/mo** | **~$27/mo** | ~$135/mo |
+| 10 symbols | ~$18/mo | ~$54/mo | ~$270/mo |
+
+Estimates assume ~3,000 input + ~1,000 output tokens per call. Real prices live on console.anthropic.com — confirm there before relying on the in-app number.
+
 ## Smart refresh schedule
 
 The hourly job is now market-aware so the app spends API credits only when there's something new to analyze. Default cadence (US/Eastern):

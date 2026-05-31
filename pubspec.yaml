@@ -29,10 +29,16 @@ dependencies:
   provider: ^6.1.1
   intl: ^0.19.0
 
+  # CSV file import (broker statements)
+  file_picker: ^8.0.0+1
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^3.0.1
+  shared_preferences_platform_interface: ^2.3.2
+  mockito: ^5.4.4
+  build_runner: ^2.4.9
 
 flutter:
   uses-material-design: true

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
+import '../models/claude_model.dart';
 import '../services/background_task.dart';
+import '../services/cost_estimator.dart';
 import '../services/schedule_policy.dart';
 import '../state/app_state.dart';
 
@@ -19,6 +21,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   double _minConf = 0.65;
   int _refreshHours = 1;
   bool _useSmart = true;
+  ClaudeModel _model = ClaudeModel.haiku45;
   DateTime? _lastRun;
   bool _loaded = false;
 
@@ -35,6 +38,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _minConf = await settings.notifyMinConfidence();
     _refreshHours = await settings.refreshHours();
     _useSmart = await settings.useSmartSchedule();
+    _model = await settings.claudeModel();
     _lastRun = await settings.lastRunAt();
     setState(() => _loaded = true);
   }
@@ -46,6 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await settings.setNotifyMinConfidence(_minConf);
     await settings.setRefreshHours(_refreshHours);
     await settings.setUseSmartSchedule(_useSmart);
+    await settings.setClaudeModel(_model);
     await BackgroundTaskManager().scheduleSmartTicker();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -53,12 +58,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
+  int get _refreshesPerMonth => _useSmart
+      ? CostEstimator.smartScheduleRefreshesPerMonth
+      : CostEstimator.manualRefreshesPerMonth(_refreshHours);
+
   @override
   Widget build(BuildContext context) {
     if (!_loaded) {
       return const Scaffold(
           body: Center(child: CircularProgressIndicator()));
     }
+    final app = context.watch<AppState>();
+    final symbolCount = app.items.isEmpty ? 5 : app.items.length;
     final policyText = SchedulePolicy.describe(DateTime.now());
     final lastRunText = _lastRun == null
         ? 'never'
@@ -69,6 +80,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          // ---- Backend ----
           Text('Backend',
               style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 8),
@@ -90,6 +102,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             obscureText: true,
           ),
+
+          // ---- Schedule ----
           const SizedBox(height: 24),
           Text('Refresh schedule',
               style: Theme.of(context).textTheme.titleMedium),
@@ -149,6 +163,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => setState(() => _refreshHours = v ?? 1),
             ),
           ],
+
+          // ---- Claude model + cost ----
+          const SizedBox(height: 24),
+          Text('AI model & estimated cost',
+              style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Watchlist: $symbolCount symbol${symbolCount == 1 ? '' : 's'}  ·  '
+            '$_refreshesPerMonth refreshes/month',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          for (final m in ClaudeModel.values)
+            _ModelCard(
+              model: m,
+              selected: _model == m,
+              monthlyEstimateUsd: CostEstimator.monthlyEstimate(
+                model: m,
+                symbolCount: symbolCount,
+                refreshesPerMonth: _refreshesPerMonth,
+              ),
+              onTap: () => setState(() => _model = m),
+            ),
+          const SizedBox(height: 6),
+          Text(
+            'Estimates assume ~3,000 input + ~1,000 output tokens per call. '
+            'Actual prices live on console.anthropic.com — confirm there.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+
+          // ---- Notifications ----
           const SizedBox(height: 24),
           Text(
             'Notify only when confidence ≥ ${(_minConf * 100).round()}%',
@@ -162,6 +207,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             label: '${(_minConf * 100).round()}%',
             onChanged: (v) => setState(() => _minConf = v),
           ),
+
+          // ---- Save + disclaimer ----
           const SizedBox(height: 24),
           FilledButton.icon(
             onPressed: _save,
@@ -173,6 +220,111 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
+  }
+}
+
+class _ModelCard extends StatelessWidget {
+  const _ModelCard({
+    required this.model,
+    required this.selected,
+    required this.monthlyEstimateUsd,
+    required this.onTap,
+  });
+
+  final ClaudeModel model;
+  final bool selected;
+  final double monthlyEstimateUsd;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = Theme.of(context).colorScheme.primary;
+    final color =
+        selected ? accent : Theme.of(context).colorScheme.outlineVariant;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            border: Border.all(color: color, width: selected ? 2 : 1),
+            borderRadius: BorderRadius.circular(12),
+            color: selected
+                ? accent.withOpacity(0.06)
+                : Colors.transparent,
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                selected
+                    ? Icons.radio_button_checked
+                    : Icons.radio_button_unchecked,
+                color: selected ? accent : null,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            model.displayName,
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        Text(
+                          CostEstimator.formatMonthly(monthlyEstimateUsd),
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: _priceColor(monthlyEstimateUsd, context),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      model.tagline,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: accent,
+                            fontWeight: FontWeight.w500,
+                          ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(model.description,
+                        style: Theme.of(context).textTheme.bodySmall),
+                    const SizedBox(height: 6),
+                    Text(
+                      '\$${model.inputUsdPerMillion.toStringAsFixed(0)} / M input  ·  '
+                      '\$${model.outputUsdPerMillion.toStringAsFixed(0)} / M output',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurface
+                                .withOpacity(0.55),
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Color _priceColor(double usd, BuildContext context) {
+    if (usd < 10) return Colors.green.shade700;
+    if (usd < 30) return Colors.amber.shade800;
+    if (usd < 60) return Colors.orange.shade800;
+    return Colors.red.shade700;
   }
 }
 

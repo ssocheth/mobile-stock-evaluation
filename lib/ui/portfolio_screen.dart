@@ -5,67 +5,126 @@ import 'package:provider/provider.dart';
 import '../models/asset_type.dart';
 import '../models/position.dart';
 import '../models/stock_signal.dart';
+import '../models/trade_mode.dart';
 import '../state/app_state.dart';
+import 'import_screen.dart';
 import 'log_transaction_screen.dart';
 import 'signal_detail_screen.dart';
 
-class PortfolioScreen extends StatelessWidget {
+class PortfolioScreen extends StatefulWidget {
   const PortfolioScreen({super.key});
+
+  @override
+  State<PortfolioScreen> createState() => _PortfolioScreenState();
+}
+
+class _PortfolioScreenState extends State<PortfolioScreen> {
+  TradeMode? _filter; // null = all
 
   @override
   Widget build(BuildContext context) {
     final app = context.watch<AppState>();
     final fmt = NumberFormat.simpleCurrency();
-    final positions = app.positions;
-    final cost = app.totalCostBasis;
-    final market = app.totalMarketValue;
-    final pnl = app.totalUnrealizedPnl;
-    final pnlPct = cost > 0 ? (pnl / cost) * 100 : 0;
+    final allPositions = app.positions;
+    final positions = _filter == null
+        ? allPositions
+        : allPositions.where((p) => p.mode == _filter).toList();
+
+    // Recompute summary for the visible subset so "Paper" view shows only
+    // paper P/L, not the combined number.
+    double cost = 0, market = 0, pnl = 0;
+    for (final p in positions) {
+      final px = app.signalFor(p.symbol)?.quote?.price ?? p.avgBuyPrice;
+      cost += p.costBasis;
+      market += px * p.shares;
+      pnl += p.unrealizedPnl(px);
+    }
+    final pnlPct = cost > 0 ? (pnl / cost) * 100 : 0.0;
+
+    final visibleTxns = _filter == null
+        ? app.transactions
+        : app.transactions.where((t) => t.mode == _filter).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Portfolio')),
+      appBar: AppBar(
+        title: const Text('Portfolio'),
+        actions: [
+          IconButton(
+            tooltip: 'Import from broker',
+            icon: const Icon(Icons.file_download_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ImportScreen()),
+            ),
+          ),
+        ],
+      ),
       body: RefreshIndicator(
         onRefresh: () => app.refresh(),
-        child: positions.isEmpty
-            ? _EmptyState(onLog: () => _openLog(context))
-            : ListView(
-                padding: const EdgeInsets.only(bottom: 100),
+        child: ListView(
+          padding: const EdgeInsets.only(bottom: 100),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: Wrap(
+                spacing: 6,
                 children: [
-                  _SummaryCard(
-                    cost: cost,
-                    market: market,
-                    pnl: pnl,
-                    pnlPct: pnlPct.toDouble(),
-                    fmt: fmt,
-                  ),
-                  ...positions.map((p) {
-                    final signal = app.signalFor(p.symbol);
-                    return _PositionCard(
-                      position: p,
-                      signal: signal,
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              SignalDetailScreen(symbol: p.symbol),
-                        ),
-                      ),
-                      onSell: () => _openLog(context,
-                          symbol: p.symbol, side: TxnSide.sell),
-                      onBuy: () => _openLog(context,
-                          symbol: p.symbol, side: TxnSide.buy),
-                    );
-                  }),
-                  const SizedBox(height: 24),
-                  if (app.transactions.isNotEmpty)
-                    _TransactionsCard(transactions: app.transactions),
+                  _filterChip(label: 'All', value: null),
+                  _filterChip(label: 'Paper', value: TradeMode.paper),
+                  _filterChip(label: 'Real', value: TradeMode.real),
                 ],
               ),
+            ),
+            if (positions.isEmpty)
+              _EmptyState(
+                onLog: () => _openLog(context),
+                filter: _filter,
+              )
+            else ...[
+              _SummaryCard(
+                cost: cost,
+                market: market,
+                pnl: pnl,
+                pnlPct: pnlPct,
+                fmt: fmt,
+                modeLabel: _filter?.label,
+              ),
+              ...positions.map((p) {
+                final signal = app.signalFor(p.symbol);
+                return _PositionCard(
+                  position: p,
+                  signal: signal,
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          SignalDetailScreen(symbol: p.symbol),
+                    ),
+                  ),
+                  onSell: () => _openLog(context,
+                      symbol: p.symbol, side: TxnSide.sell),
+                  onBuy: () => _openLog(context,
+                      symbol: p.symbol, side: TxnSide.buy),
+                );
+              }),
+              const SizedBox(height: 24),
+              if (visibleTxns.isNotEmpty)
+                _TransactionsCard(transactions: visibleTxns),
+            ],
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _openLog(context),
         icon: const Icon(Icons.add),
         label: const Text('Log trade'),
       ),
+    );
+  }
+
+  Widget _filterChip({required String label, required TradeMode? value}) {
+    return FilterChip(
+      label: Text(label),
+      selected: _filter == value,
+      onSelected: (_) => setState(() => _filter = value),
     );
   }
 
@@ -87,6 +146,7 @@ class _SummaryCard extends StatelessWidget {
     required this.pnl,
     required this.pnlPct,
     required this.fmt,
+    this.modeLabel,
   });
 
   final double cost;
@@ -94,6 +154,7 @@ class _SummaryCard extends StatelessWidget {
   final double pnl;
   final double pnlPct;
   final NumberFormat fmt;
+  final String? modeLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -105,7 +166,7 @@ class _SummaryCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Total value',
+            Text(modeLabel == null ? 'Total value' : '$modeLabel total value',
                 style: Theme.of(context).textTheme.bodySmall),
             Text(fmt.format(market),
                 style: Theme.of(context).textTheme.headlineSmall),
@@ -192,6 +253,8 @@ class _PositionCard extends StatelessWidget {
                                         fontSize: 10,
                                         fontWeight: FontWeight.w700)),
                               ),
+                            const SizedBox(width: 4),
+                            _ModeBadge(mode: position.mode),
                           ],
                         ),
                         Text(
@@ -357,39 +420,63 @@ class _TransactionsCard extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState({required this.onLog});
+  const _EmptyState({required this.onLog, this.filter});
   final VoidCallback onLog;
+  final TradeMode? filter;
 
   @override
   Widget build(BuildContext context) {
-    return ListView(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(32, 96, 32, 16),
-          child: Column(
-            children: [
-              Icon(Icons.account_balance_wallet_outlined,
-                  size: 72,
-                  color: Theme.of(context).colorScheme.primary),
-              const SizedBox(height: 16),
-              Text('No positions yet',
-                  style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 8),
-              const Text(
-                'Tell Stock Agent what you own and your average buy price. '
-                'It will tailor sell alerts to your real entry — so "lock in 12%" actually means 12% for you.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: onLog,
-                icon: const Icon(Icons.add),
-                label: const Text('Log first buy'),
-              ),
-            ],
+    final blurb = filter == TradeMode.paper
+        ? 'No paper trades yet. Paper-trade first to see if the AI signals actually work for you, before risking real money.'
+        : filter == TradeMode.real
+            ? 'No real positions yet. Switch to Paper to test the strategy first.'
+            : 'Tell Stock Agent what you own and your average buy price. It will tailor sell alerts to your real entry — so "lock in 12%" actually means 12% for you.';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 96, 32, 16),
+      child: Column(
+        children: [
+          Icon(Icons.account_balance_wallet_outlined,
+              size: 72, color: Theme.of(context).colorScheme.primary),
+          const SizedBox(height: 16),
+          Text('No positions yet',
+              style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: 8),
+          Text(blurb, textAlign: TextAlign.center),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: onLog,
+            icon: const Icon(Icons.add),
+            label: const Text('Log first buy'),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ModeBadge extends StatelessWidget {
+  const _ModeBadge({required this.mode});
+  final TradeMode mode;
+
+  @override
+  Widget build(BuildContext context) {
+    final isPaper = mode == TradeMode.paper;
+    final color = isPaper ? Colors.blueGrey.shade700 : Colors.green.shade700;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        mode.shortLabel,
+        style: TextStyle(
+          color: color,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.6,
         ),
-      ],
+      ),
     );
   }
 }

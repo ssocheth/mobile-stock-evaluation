@@ -1,13 +1,18 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/asset_type.dart';
+import '../models/closed_trade.dart';
 import '../models/position.dart';
 import '../models/stock_signal.dart';
+import '../models/trade_mode.dart';
 import '../services/api_client.dart';
+import '../services/csv_importer.dart';
 import '../services/notification_service.dart';
 import '../services/portfolio_service.dart';
+import '../services/portfolio_stats.dart';
 import '../services/settings_service.dart';
 import '../services/watchlist_service.dart';
+import '../models/transaction_source.dart';
 
 class AppState extends ChangeNotifier {
   AppState({
@@ -28,6 +33,8 @@ class AppState extends ChangeNotifier {
   List<WatchlistItem> _items = const [];
   List<Position> _positions = const [];
   List<Transaction> _transactions = const [];
+  List<ClosedTrade> _closedTrades = const [];
+  PortfolioStats _stats = PortfolioStats.empty();
   List<StockSignal> _signals = const [];
   DiscoverResponse? _discover;
   bool _loading = false;
@@ -38,6 +45,8 @@ class AppState extends ChangeNotifier {
   List<WatchlistItem> get items => _items;
   List<Position> get positions => _positions;
   List<Transaction> get transactions => _transactions;
+  List<ClosedTrade> get closedTrades => _closedTrades;
+  PortfolioStats get stats => _stats;
   List<StockSignal> get signals => _signals;
   DiscoverResponse? get discover => _discover;
   bool get loading => _loading;
@@ -75,11 +84,20 @@ class AppState extends ChangeNotifier {
     _items = await _watchlist.getItems();
     _positions = await _portfolio.getOpenPositions();
     _transactions = await _portfolio.getTransactions();
+    _closedTrades = await _portfolio.getClosedTrades();
+    _stats = PortfolioStats.from(_closedTrades);
     _signals = await _watchlist.loadSignals();
     if (_signals.isNotEmpty) {
       _lastRefresh = _signals.first.generatedAt;
     }
     notifyListeners();
+  }
+
+  Future<void> _reloadPortfolio() async {
+    _positions = await _portfolio.getOpenPositions();
+    _transactions = await _portfolio.getTransactions();
+    _closedTrades = await _portfolio.getClosedTrades();
+    _stats = PortfolioStats.from(_closedTrades);
   }
 
   Future<void> refresh() async {
@@ -90,9 +108,20 @@ class AppState extends ChangeNotifier {
     try {
       _items = await _watchlist.getItems();
       _positions = await _portfolio.getOpenPositions();
+      _closedTrades = await _portfolio.getClosedTrades();
+      _stats = PortfolioStats.from(_closedTrades);
+
+      // Only send the last 20 trades total so prompts stay compact. Backend
+      // further trims to 5 per symbol.
+      final recentTrades = _closedTrades.length > 20
+          ? _closedTrades.sublist(0, 20)
+          : _closedTrades;
+
       final signals = await _api.analyze(
         items: _items,
         positions: _positions,
+        recentTradesPerSymbol: recentTrades,
+        overallStats: _stats.totalTrades > 0 ? _stats.toApiPayload() : null,
       );
       _signals = signals;
       _lastRefresh = DateTime.now();
@@ -175,6 +204,7 @@ class AppState extends ChangeNotifier {
   Future<void> logBuy({
     required String symbol,
     required AssetType assetType,
+    required TradeMode mode,
     required double shares,
     required double price,
     DateTime? at,
@@ -183,6 +213,7 @@ class AppState extends ChangeNotifier {
     await _portfolio.recordBuy(
       symbol: symbol,
       assetType: assetType,
+      mode: mode,
       shares: shares,
       price: price,
       at: at,
@@ -190,8 +221,7 @@ class AppState extends ChangeNotifier {
     );
     await _watchlist.addItem(WatchlistItem(symbol: symbol, type: assetType));
     _items = await _watchlist.getItems();
-    _positions = await _portfolio.getOpenPositions();
-    _transactions = await _portfolio.getTransactions();
+    await _reloadPortfolio();
     notifyListeners();
   }
 
@@ -209,15 +239,35 @@ class AppState extends ChangeNotifier {
       at: at,
       note: note,
     );
-    _positions = await _portfolio.getOpenPositions();
-    _transactions = await _portfolio.getTransactions();
+    await _reloadPortfolio();
     notifyListeners();
+  }
+
+  /// Import a parsed list of trades from a broker CSV.
+  Future<BulkImportSummary> importTrades({
+    required List<ParsedTrade> trades,
+    required TradeMode mode,
+    required TransactionSource source,
+  }) async {
+    final summary = await _portfolio.bulkImport(
+      trades: trades,
+      mode: mode,
+      source: source,
+    );
+    // Make sure every imported symbol is in the watchlist so the next
+    // analyze covers it.
+    for (final t in trades) {
+      await _watchlist.addItem(WatchlistItem(symbol: t.symbol, type: t.assetType));
+    }
+    _items = await _watchlist.getItems();
+    await _reloadPortfolio();
+    notifyListeners();
+    return summary;
   }
 
   Future<void> forgetPosition(String symbol) async {
     await _portfolio.forget(symbol);
-    _positions = await _portfolio.getOpenPositions();
-    _transactions = await _portfolio.getTransactions();
+    await _reloadPortfolio();
     notifyListeners();
   }
 

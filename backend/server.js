@@ -466,6 +466,19 @@ suggestion. Make it:
 - **Actionable**. The actionPlan should be steps a person could literally follow.
 - **Number-grounded**. Cite real prices, percentages, and dates from the snapshot.
 
+When userTradeHistory is present, it lists this user's most recent closed
+trades on this same ticker (avgBuyPrice, avgSellPrice, P/L %, holding days).
+Use it as soft context, NOT as a directive. Specifically:
+- If the user sold profitably and the same setup is forming again, mention
+  it as a positive precedent in the explanation.
+- If the user has been repeatedly stopped out in the same direction, lean
+  toward HOLD with a clear invalidation level.
+- Do NOT overfit: a couple of trades is anecdotal and shouldn't dominate
+  fundamentals or technicals.
+When userTradingStats is present, it summarises their overall track record
+(win rate, average win/loss, average holding period). Treat low win-rate
+trends as a reason to be MORE conservative, not less.
+
 factorScores: each is 0 (very bearish) to 100 (very bullish). For crypto, set
 valuation and quality to null. Use technicalScore as the *starting point* for
 trend+momentum scoring — adjust based on context.
@@ -505,7 +518,20 @@ Rules:
   trades on stocks, 10-15% for crypto.
 - Output JSON only. No prose outside the JSON.`;
 
-async function askClaude(symbol, assetType, quote, overview, news, position, analytics) {
+// Models we accept from the client. The first is the safe default if the
+// client sends an unknown id.
+const ALLOWED_MODELS = new Set([
+  'claude-haiku-4-5-20251001',
+  'claude-sonnet-4-6',
+  'claude-opus-4-6',
+]);
+
+function pickModel(requested) {
+  if (requested && ALLOWED_MODELS.has(requested)) return requested;
+  return ANTHROPIC_MODEL;
+}
+
+async function askClaude(symbol, assetType, quote, overview, news, position, analytics, modelOverride, tradeHistory, tradingStats) {
   // Trim the analytics payload to the numbers Claude actually needs — full
   // OHLCV would bloat the prompt for no benefit.
   const slim = analytics
@@ -543,11 +569,13 @@ async function askClaude(symbol, assetType, quote, overview, news, position, ana
     technical: slim,
     recentNews: news,
     position: position || null,
+    userTradeHistory: tradeHistory && tradeHistory.length ? tradeHistory : null,
+    userTradingStats: tradingStats || null,
   };
 
   const msg = await anthropic.messages.create({
-    model: ANTHROPIC_MODEL,
-    max_tokens: 1024,
+    model: modelOverride || ANTHROPIC_MODEL,
+    max_tokens: 1500,
     system: SYSTEM_PROMPT,
     messages: [
       {
@@ -623,6 +651,24 @@ app.post('/analyze', async (req, res) => {
   if (!items.length) return res.status(400).json({ error: 'symbols/items/positions required' });
   if (items.length > 15) return res.status(400).json({ error: 'max 15 assets per call' });
 
+  const modelInUse = pickModel(req.body?.model);
+
+  // Trade history keyed by symbol so we can attach only the relevant slice
+  // to each Claude call (keeps token usage in check).
+  const historyBySymbol = {};
+  for (const t of req.body?.tradeHistory || []) {
+    if (!t || !t.symbol) continue;
+    const sym = String(t.symbol).toUpperCase();
+    (historyBySymbol[sym] = historyBySymbol[sym] || []).push(t);
+  }
+  // Cap per-symbol to the most recent 5 to keep prompts compact.
+  for (const sym of Object.keys(historyBySymbol)) {
+    historyBySymbol[sym] = historyBySymbol[sym]
+      .sort((a, b) => new Date(b.closedAt) - new Date(a.closedAt))
+      .slice(0, 5);
+  }
+  const tradingStats = req.body?.tradingStats || null;
+
   const results = [];
   for (const { symbol, assetType } of items) {
     try {
@@ -639,7 +685,9 @@ app.post('/analyze', async (req, res) => {
       const analytics = buildAnalytics(history);
       const position = positionsByKey[`${symbol}:${assetType}`] || null;
       const signal = await askClaude(
-        symbol, assetType, quote, overview, news, position, analytics,
+        symbol, assetType, quote, overview, news, position, analytics, modelInUse,
+        historyBySymbol[symbol] || null,
+        tradingStats,
       );
       results.push({
         symbol,
@@ -658,7 +706,7 @@ app.post('/analyze', async (req, res) => {
     }
   }
 
-  res.json({ results, model: ANTHROPIC_MODEL });
+  res.json({ results, model: modelInUse });
 });
 
 app.get('/quote/:symbol', async (req, res) => {

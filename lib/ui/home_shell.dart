@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'discover_screen.dart';
+import 'performance_screen.dart';
 import 'portfolio_screen.dart';
 import 'watchlist_screen.dart';
 
@@ -23,6 +24,7 @@ class _HomeShellState extends State<HomeShell> {
           WatchlistScreen(),
           DiscoverScreen(),
           PortfolioScreen(),
+          PerformanceScreen(),
         ],
       ),
       bottomNavigationBar: NavigationBar(
@@ -43,6 +45,11 @@ class _HomeShellState extends State<HomeShell> {
             icon: Icon(Icons.account_balance_wallet_outlined),
             selectedIcon: Icon(Icons.account_balance_wallet),
             label: 'Portfolio',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.insights_outlined),
+            selectedIcon: Icon(Icons.insights),
+            label: 'Performance',
           ),
         ],
       ),

@@ -1,5 +1,8 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/claude_model.dart';
+import '../models/trade_mode.dart';
+
 /// Persisted user settings: backend URL, optional shared token, notify threshold.
 class SettingsService {
   static const _kBackend = 'backend_url';
@@ -74,5 +77,30 @@ class SettingsService {
   Future<void> setUseSmartSchedule(bool v) async {
     final p = await SharedPreferences.getInstance();
     await p.setBool(_kSmartSchedule, v);
+  }
+
+  static const _kClaudeModel = 'claude_model';
+
+  /// User-selected Claude model. Default is Haiku 4.5 to keep costs low.
+  Future<ClaudeModel> claudeModel() async {
+    final p = await SharedPreferences.getInstance();
+    return ClaudeModel.fromString(p.getString(_kClaudeModel));
+  }
+
+  Future<void> setClaudeModel(ClaudeModel m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kClaudeModel, m.name);
+  }
+
+  static const _kDefaultTradeMode = 'default_trade_mode';
+
+  Future<TradeMode> defaultTradeMode() async {
+    final p = await SharedPreferences.getInstance();
+    return TradeMode.fromString(p.getString(_kDefaultTradeMode));
+  }
+
+  Future<void> setDefaultTradeMode(TradeMode m) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setString(_kDefaultTradeMode, m.name);
   }
 }

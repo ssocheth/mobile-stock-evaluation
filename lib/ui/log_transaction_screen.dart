@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../models/asset_type.dart';
 import '../models/position.dart';
+import '../models/trade_mode.dart';
 import '../state/app_state.dart';
 
 class LogTransactionScreen extends StatefulWidget {
@@ -28,6 +29,7 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
   final _noteCtrl = TextEditingController();
   late TxnSide _side;
   late AssetType _assetType;
+  TradeMode _mode = TradeMode.paper;
   DateTime _at = DateTime.now();
   bool _saving = false;
 
@@ -43,8 +45,12 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
       _symbolCtrl.text = widget.initialSymbol!;
     }
     // If a current quote is loaded for this symbol, pre-fill price + type.
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       final app = context.read<AppState>();
+      final defaultMode = await app.settings.defaultTradeMode();
+      if (!mounted) return;
+      setState(() => _mode = defaultMode);
+
       if (widget.initialSymbol != null) {
         final s = app.signalFor(widget.initialSymbol!);
         if (s != null) {
@@ -55,7 +61,10 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         } else {
           final pos = app.positionFor(widget.initialSymbol!);
           if (pos != null) {
-            setState(() => _assetType = pos.assetType);
+            setState(() {
+              _assetType = pos.assetType;
+              _mode = pos.mode; // selling? inherit the position's mode
+            });
           }
         }
       }
@@ -89,11 +98,13 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
         await app.logBuy(
           symbol: symbol,
           assetType: _assetType,
+          mode: _mode,
           shares: shares,
           price: price,
           at: _at,
           note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
         );
+        await app.settings.setDefaultTradeMode(_mode);
       } else {
         await app.logSell(
           symbol: symbol,
@@ -144,6 +155,35 @@ class _LogTransactionScreenState extends State<LogTransactionScreen> {
             selected: {_assetType},
             onSelectionChanged: (s) => setState(() => _assetType = s.first),
           ),
+          const SizedBox(height: 12),
+          SegmentedButton<TradeMode>(
+            segments: const [
+              ButtonSegment(
+                  value: TradeMode.paper,
+                  label: Text('Paper'),
+                  icon: Icon(Icons.menu_book_outlined)),
+              ButtonSegment(
+                  value: TradeMode.real,
+                  label: Text('Real'),
+                  icon: Icon(Icons.account_balance)),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (s) => setState(() => _mode = s.first),
+          ),
+          const SizedBox(height: 8),
+          if (_mode == TradeMode.paper)
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceVariant,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Text(
+                'Paper trades simulate the buy/sell without real money. '
+                'Use them to back-test the strategy before going live.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
           const SizedBox(height: 16),
           TextField(
             controller: _symbolCtrl,
